@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+dist/
+*.log
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Service account keys and credentials
+*.pem
+*.key
+*key*.json
+service-account*.json
+firebase-key.json

@@ -1,0 +1,37 @@
+{
+  "name": "meditrace-indexer",
+  "version": "1.0.0",
+  "description": "Standalone Firestore Blockchain Event Indexer for MediTrace",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/**/*.test.ts"
+  },
+  "keywords": [
+    "blockchain",
+    "indexer",
+    "firestore",
+    "ethereum",
+    "meditrace"
+  ],
+  "author": "MediTrace Team",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "ethers": "^6.13.5",
+    "firebase-admin": "^13.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
