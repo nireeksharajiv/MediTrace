@@ -297,6 +297,32 @@ export function parsePendingEvents(path: string, content: string): PendingEvent[
       createdAt: checkTimestamp(path, `${at}.createdAt`, entry.createdAt),
     };
 
+    // The submission record decides whether a transaction may be sent
+    // again, so it must be well formed when present.
+    if (entry.submission !== undefined) {
+      const submission = entry.submission;
+      if (!isObject(submission)) {
+        fail(path, `${at}.submission must be an object`);
+      }
+      checkAddress(path, `${at}.submission.from`, submission.from);
+      if (
+        typeof submission.nonce !== "number" ||
+        !Number.isSafeInteger(submission.nonce) ||
+        submission.nonce < 0
+      ) {
+        fail(path, `${at}.submission.nonce must be a non-negative integer`);
+      }
+      if (
+        submission.hash !== undefined &&
+        (typeof submission.hash !== "string" || !/^0x[0-9a-f]{64}$/i.test(submission.hash))
+      ) {
+        fail(path, `${at}.submission.hash must be a 32-byte hex string`);
+      }
+      if (event.status !== "SYNCING") {
+        fail(path, `${at} has a submission but status ${event.status} (expected SYNCING)`);
+      }
+    }
+
     const id = event.eventId.toLowerCase();
     if (seen.has(id)) {
       fail(path, `${at} repeats eventId ${event.eventId}`);

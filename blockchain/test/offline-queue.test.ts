@@ -243,6 +243,8 @@ describe("Offline queue reliability (Issue 3)", () => {
       { name: "a malformed nonce entry", file: NONCES_FILE, content: JSON.stringify([{ ...nonceRecord(1), nonce: 7 }]), message: /entry 0.nonce must be/ },
       { name: "a repeated nonce", file: NONCES_FILE, content: JSON.stringify([nonceRecord(1), nonceRecord(1)]), message: /repeats nonce/ },
       { name: "an unknown event status", file: EVENTS_FILE, content: JSON.stringify([{ ...receipt(1), status: "DONE" }]), message: /status must be one of/ },
+      { name: "a submission record on an event that is not SYNCING", file: EVENTS_FILE, content: JSON.stringify([{ ...receipt(1), submission: { from: DISTRIBUTOR, nonce: 0 } }]), message: /has a submission but status PENDING_SYNC/ },
+      { name: "a malformed submission nonce", file: EVENTS_FILE, content: JSON.stringify([{ ...receipt(1), status: "SYNCING", submission: { from: DISTRIBUTOR, nonce: "0" } }]), message: /submission.nonce must be a non-negative integer/ },
       { name: "a repeated event", file: EVENTS_FILE, content: JSON.stringify([receipt(1), receipt(1)]), message: /repeats eventId/ },
       { name: "a malformed journal", file: JOURNAL_FILE, content: "{\"version\":1,\"files\":{\"used-nonces.json\":\"[\"}}", message: /invalid JSON/ },
     ];
