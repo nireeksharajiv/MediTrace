@@ -1,5 +1,11 @@
 import { isAddress, type Address } from "viem";
 
+import {
+  loadProfile,
+  OFFLINE_PROFILE,
+  type MediTraceProfile,
+} from "./config.js";
+
 /**
  * Trusted EIP-712 domain for offline authorization packets.
  *
@@ -8,8 +14,8 @@ import { isAddress, type Address } from "viem";
  * otherwise pass local signature verification. Packets are checked against
  * these values, and signatures are recovered with these values.
  *
- * These values describe the known local Hardhat deployment (V2). Issue 2
- * (shared configuration) will move them into the central configuration.
+ * The values come from the trusted network configuration
+ * (config/networks.json, "localhost" profile).
  */
 export interface TrustedDomain {
   name: string;
@@ -18,12 +24,19 @@ export interface TrustedDomain {
   verifyingContract: Address;
 }
 
-export const TRUSTED_EIP712_DOMAIN: Readonly<TrustedDomain> = Object.freeze({
-  name: "MediTrace",
-  version: "1",
-  chainId: 31337,
-  verifyingContract: "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9",
-});
+/** The EIP-712 domain of the MediTrace deployment described by a profile. */
+export function trustedDomainFor(profile: MediTraceProfile): TrustedDomain {
+  return {
+    name: profile.eip712.name,
+    version: profile.eip712.version,
+    chainId: profile.chainId,
+    verifyingContract: profile.contractAddress,
+  };
+}
+
+export const TRUSTED_EIP712_DOMAIN: Readonly<TrustedDomain> = Object.freeze(
+  trustedDomainFor(loadProfile(OFFLINE_PROFILE))
+);
 
 /** Must match TRANSFER_AUTHORIZATION_TYPEHASH in contracts/MediTrace.sol. */
 export const TRANSFER_AUTHORIZATION_TYPES = {

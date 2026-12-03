@@ -1,16 +1,13 @@
 
-import { network } from "hardhat";
 import { recoverMessageAddress } from "viem";
 
+import { connectMediTrace } from "./lib/connect.js";
+
 async function main() {
-  const { viem } = await network.connect();
-  const wallets = await viem.getWalletClients();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { profile, wallet } = await connectMediTrace();
 
-  const manufacturer = wallets[1];
-
-  if (!manufacturer) {
-    throw new Error("Manufacturer wallet not found");
-  }
+  const manufacturer = wallet("manufacturer");
 
   const authorization = {
     action: "TRANSFER",
@@ -18,7 +15,7 @@ async function main() {
     serialNumber: "SN100001",
     batchNumber: "BAT2026001",
     expiryDate: "2028-01-14",
-    distributor: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+    distributor: profile.actors.distributor,
   };
 
   const originalMessage = JSON.stringify(authorization);

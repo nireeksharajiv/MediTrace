@@ -1,13 +1,9 @@
 
-import { network } from "hardhat";
+import { connectMediTrace } from "./lib/connect.js";
 
 async function main() {
-  const { viem } = await network.connect();
-
-  const contractAddress =
-    "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
-
-  const publicClient = await viem.getPublicClient();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, publicClient, contractAddress } = await connectMediTrace();
 
   const latestBlock = await publicClient.getBlockNumber();
 

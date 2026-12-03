@@ -1,26 +1,18 @@
 
-import { network } from "hardhat";
+import { connectMediTrace } from "./lib/connect.js";
 
 async function main() {
-  const { viem } = await network.connect();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, publicClient, contractAddress, wallet } =
+    await connectMediTrace();
 
-  const wallets = await viem.getWalletClients();
-  const manufacturer = wallets[1];
-
-  if (!manufacturer) {
-    throw new Error("Manufacturer wallet unavailable");
-  }
-
-  const contractAddress =
-    "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+  const manufacturer = wallet("manufacturer");
 
   const contract = await viem.getContractAt(
     "contracts/MediTrace.sol:MediTrace",
     contractAddress,
     { client: { wallet: manufacturer } }
   );
-
-  const publicClient = await viem.getPublicClient();
 
   const gtin = "08901234567890";
   const serialNumber = "SNTEST000001";

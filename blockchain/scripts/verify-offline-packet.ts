@@ -18,6 +18,7 @@ import {
   assertTrustedDomain,
   TRANSFER_AUTHORIZATION_TYPES,
 } from "./lib/trusted-domain.js";
+import { loadProfile, OFFLINE_PROFILE } from "./lib/config.js";
 
 interface UsedNonce {
   manufacturer: string;
@@ -80,14 +81,13 @@ async function main() {
 
   console.log("\n2. VERIFYING PARTICIPANTS");
 
-  // Development-only trusted manufacturer registry.
-  const trustedManufacturers: Address[] = [
-    "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
-  ];
+  // Development-only trusted manufacturer registry and local distributor
+  // identity, from the trusted network configuration.
+  const { actors } = loadProfile(OFFLINE_PROFILE);
 
-  // Development-only local distributor identity.
-  const localDistributor: Address =
-    "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc";
+  const trustedManufacturers: readonly Address[] = actors.manufacturers;
+
+  const localDistributor: Address = actors.distributor;
 
   const isTrustedManufacturer = trustedManufacturers.some(
     (address) =>

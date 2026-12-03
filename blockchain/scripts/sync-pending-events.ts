@@ -1,13 +1,11 @@
 
-import { network } from "hardhat";
 import fs from "node:fs";
 import path from "node:path";
 
+import { connectMediTrace } from "./lib/connect.js";
+
 const DATA_DIR = path.join(process.cwd(), "data");
 const QUEUE_FILE = path.join(DATA_DIR, "pending-events.json");
-
-const CONTRACT_ADDRESS =
-  "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
 
 const CONTRACT_NAME = "contracts/MediTrace.sol:MediTrace";
 
@@ -59,17 +57,16 @@ function saveEvents(events: PendingEvent[]) {
 async function main() {
   console.log("\n===== MEDiTRACE OFFLINE EVENT SYNCHRONIZATION =====");
 
-  // Connect to the local Hardhat network
-  const { viem } = await network.connect();
+  // Connect to the local Hardhat network. Validates chain ID, contract
+  // code and EIP-712 domain before any event is processed.
+  const {
+    viem,
+    publicClient,
+    contractAddress: CONTRACT_ADDRESS,
+    wallet,
+  } = await connectMediTrace();
 
-  const wallets = await viem.getWalletClients();
-  const distributor = wallets[2];
-
-  if (!distributor) {
-    throw new Error("Distributor wallet is not available.");
-  }
-
-  const publicClient = await viem.getPublicClient();
+  const distributor = wallet("distributor");
 
   console.log("Distributor:", distributor.account.address);
   console.log("Contract:", CONTRACT_ADDRESS);
