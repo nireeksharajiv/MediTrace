@@ -5,12 +5,7 @@ import {
   type Hex,
 } from "viem";
 
-import {
-  readFile,
-  writeFile,
-  mkdir,
-  rename,
-} from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 import { join } from "node:path";
 
@@ -19,13 +14,15 @@ import {
   TRANSFER_AUTHORIZATION_TYPES,
 } from "./lib/trusted-domain.js";
 import { loadProfile, OFFLINE_PROFILE } from "./lib/config.js";
-
-interface UsedNonce {
-  manufacturer: string;
-  nonce: string;
-  serialNumber: string;
-  acceptedAt: string;
-}
+import {
+  buildReceiptEvent,
+  defaultDataDirectory,
+  EVENTS_FILE,
+  nonceKey,
+  NONCES_FILE,
+  withOfflineStore,
+  type UsedNonce,
+} from "./lib/offline-store.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE PERSISTENT OFFLINE VERIFICATION =====");
@@ -149,99 +146,88 @@ async function main() {
   console.log("Signature: VALID");
 
   // =====================================
-  // 6. LOAD PERSISTENT NONCE DATABASE
+  // 6. CHECK NONCE AND ACCEPT (ONE ATOMIC STEP)
   // =====================================
 
   console.log("\n5. CHECKING PERSISTENT NONCE DATABASE");
 
-  const dataDirectory = join(process.cwd(), "data");
+  // The nonce and its PENDING_SYNC receipt are committed together under
+  // an exclusive lock. If the process stops part-way, the next access
+  // completes the commit, so an accepted nonce never lacks its receipt.
+  const dataDirectory = defaultDataDirectory();
 
-  const databasePath = join(
-    dataDirectory,
-    "used-nonces.json"
-  );
+  const receipt = await withOfflineStore(dataDirectory, async (store) => {
+    if (store.recovered) {
+      console.log("Completed an interrupted earlier commit.");
+    }
 
-  await mkdir(dataDirectory, { recursive: true });
+    // Manufacturer + nonce uniquely identifies this
+    // authorization nonce within this local registry.
+    const key = nonceKey(authorization.manufacturer, authorization.nonce);
+    const usedNonces = store.nonces;
 
-  let usedNonces: UsedNonce[] = [];
+    if (usedNonces.some((record) => nonceKey(record.manufacturer, record.nonce) === key)) {
+      throw new Error(
+        "REPLAY REJECTED: This authorization nonce was already used on this device"
+      );
+    }
 
-  try {
-    const databaseContent = await readFile(
-      databasePath,
-      "utf8"
+    console.log("Nonce:", authorization.nonce.toString());
+    console.log("Nonce is unused on this device");
+
+    const acceptedAt = new Date().toISOString();
+
+    const event = buildReceiptEvent({
+      gtin: authorization.gtin,
+      serialNumber: authorization.serialNumber,
+      batchNumber: authorization.batchNumber,
+      manufacturer: authorization.manufacturer,
+      distributor: authorization.distributor,
+      nonce: authorization.nonce,
+      chainId: domain.chainId,
+      contractAddress: domain.verifyingContract,
+      receiptTimestamp: acceptedAt,
+    });
+
+    const events = store.events;
+
+    // A receipt without its nonce means the data was edited by hand.
+    // Refuse rather than create a second receipt.
+    const existing = events.find(
+      (candidate) => candidate.eventId.toLowerCase() === event.eventId.toLowerCase()
     );
 
-    usedNonces = JSON.parse(databaseContent);
-
-    if (!Array.isArray(usedNonces)) {
-      throw new Error("Invalid nonce database format");
+    if (existing) {
+      throw new Error(
+        `Receipt event already exists with status: ${existing.status}, ` +
+          `but its nonce is missing from ${NONCES_FILE}. Nothing was changed.`
+      );
     }
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      error.code === "ENOENT"
-    ) {
-      usedNonces = [];
-    } else {
-      throw error;
-    }
-  }
 
-  // Manufacturer + nonce uniquely identifies this
-  // authorization nonce within this local registry.
+    console.log("\n6. SAVING NONCE AND RECEIPT TO LOCAL DATABASE");
 
-  const nonceKey =
-    `${authorization.manufacturer.toLowerCase()}:${authorization.nonce}`;
+    const newRecord: UsedNonce = {
+      manufacturer: authorization.manufacturer,
+      nonce: authorization.nonce.toString(),
+      serialNumber: authorization.serialNumber,
+      acceptedAt,
+    };
 
-  const alreadyUsed = usedNonces.some(
-    (record) =>
-      `${record.manufacturer.toLowerCase()}:${record.nonce}` ===
-      nonceKey
-  );
+    await store.commit({
+      nonces: [...usedNonces, newRecord],
+      events: [...events, event],
+    });
 
-  if (alreadyUsed) {
-    throw new Error(
-      "REPLAY REJECTED: This authorization nonce was already used on this device"
-    );
-  }
-
-  console.log("Nonce:", authorization.nonce.toString());
-  console.log("Nonce is unused on this device");
-
-  // =====================================
-  // 7. SAVE NONCE PERMANENTLY
-  // =====================================
-
-  console.log("\n6. SAVING NONCE TO LOCAL DATABASE");
-
-  const newRecord: UsedNonce = {
-    manufacturer: authorization.manufacturer,
-    nonce: authorization.nonce.toString(),
-    serialNumber: authorization.serialNumber,
-    acceptedAt: new Date().toISOString(),
-  };
-
-  usedNonces.push(newRecord);
-
-  // Write a temporary file, then rename it.
-  // This reduces the chance of a partially written database.
-
-  const temporaryPath = `${databasePath}.tmp`;
-
-  await writeFile(
-    temporaryPath,
-    JSON.stringify(usedNonces, null, 2),
-    "utf8"
-  );
-
-  await rename(temporaryPath, databasePath);
+    return event;
+  });
 
   console.log("Nonce successfully saved");
-  console.log("Database:", databasePath);
+  console.log("Database:", join(dataDirectory, NONCES_FILE));
+  console.log("Receipt queued:", receipt.status, receipt.eventId);
+  console.log("Queue:", join(dataDirectory, EVENTS_FILE));
 
   // =====================================
-  // 8. FINAL RESULTS
+  // 7. FINAL RESULTS
   // =====================================
 
   console.log("\n===== FINAL VERIFICATION RESULTS =====");
@@ -253,6 +239,7 @@ async function main() {
   console.log("Digital signature: SUCCESS");
   console.log("Persistent nonce check: SUCCESS");
   console.log("Nonce storage: SUCCESS");
+  console.log("Receipt queued: SUCCESS");
 
   console.log(
     "\nSUCCESS: Offline authorization accepted and stored!"

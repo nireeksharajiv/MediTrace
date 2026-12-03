@@ -1,50 +1,39 @@
 
 import {
   recoverTypedDataAddress,
-  keccak256,
-  toBytes,
   type Address,
   type Hex,
 } from "viem";
 
-import {
-  readFile,
-  writeFile,
-  mkdir,
-  rename,
-} from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 
 import {
   assertTrustedDomain,
   TRANSFER_AUTHORIZATION_TYPES,
 } from "./lib/trusted-domain.js";
 import { loadProfile, OFFLINE_PROFILE } from "./lib/config.js";
+import {
+  buildReceiptEvent,
+  defaultDataDirectory,
+  EVENTS_FILE,
+  isSameReceipt,
+  nonceKey,
+  withOfflineStore,
+  type PendingEvent,
+} from "./lib/offline-store.js";
 
-interface UsedNonce {
-  manufacturer: string;
-  nonce: string;
-  serialNumber: string;
-  acceptedAt: string;
-}
-
-interface PendingEvent {
-  eventId: string;
-  eventType: string;
-  gtin: string;
-  serialNumber: string;
-  batchNumber: string;
-  manufacturer: string;
-  distributor: string;
-  nonce: string;
-  receiptTimestamp: string;
-  chainId: number;
-  contractAddress: string;
-  status: "PENDING_SYNC" | "SYNCING" | "CONFIRMED" | "REJECTED";
-  createdAt: string;
-}
+/**
+ * Ensures the receipt for an authorization accepted by
+ * verify-offline-packet.ts is in the pending synchronization queue.
+ *
+ * verify-offline-packet.ts now queues the receipt in the same atomic step
+ * that stores the nonce, so normally this only confirms it. It still
+ * creates the receipt for a nonce accepted without one (data written by
+ * an earlier version), so such a receipt is never lost. Running it again
+ * never creates a second receipt.
+ */
 
 async function main() {
   console.log("\n===== MEDiTRACE OFFLINE RECEIPT QUEUE =====");
@@ -118,14 +107,6 @@ async function main() {
     throw new Error("Wrong distributor");
   }
 
-  const currentTime = BigInt(
-    Math.floor(Date.now() / 1000)
-  );
-
-  if (authorization.expiresAt < currentTime) {
-    throw new Error("Authorization expired");
-  }
-
   const recoveredAddress = await recoverTypedDataAddress({
     domain,
     types: TRANSFER_AUTHORIZATION_TYPES,
@@ -143,149 +124,107 @@ async function main() {
 
   console.log("Manufacturer signature: VALID");
   console.log("Distributor identity: VALID");
-  console.log("Authorization expiry: VALID");
 
   // =====================================
-  // 3. CHECK PERSISTENT NONCE DATABASE
+  // 3. CHECK NONCE, THEN ENSURE RECEIPT (UNDER THE STORE LOCK)
   // =====================================
 
-  console.log("\n2. CHECKING PREVIOUS AUTHORIZATION");
+  const dataDirectory = defaultDataDirectory();
+  const queuePath = join(dataDirectory, EVENTS_FILE);
 
-  const dataDirectory = join(process.cwd(), "data");
-
-  const nonceDatabasePath = join(
+  const { event: newEvent, created } = await withOfflineStore(
     dataDirectory,
-    "used-nonces.json"
-  );
+    async (store): Promise<{ event: PendingEvent; created: boolean }> => {
+      if (store.recovered) {
+        console.log("Completed an interrupted earlier commit.");
+      }
 
-  const nonceContent = await readFile(
-    nonceDatabasePath,
-    "utf8"
-  );
+      console.log("\n2. CHECKING PREVIOUS AUTHORIZATION");
 
-  const usedNonces: UsedNonce[] = JSON.parse(nonceContent);
+      const key = nonceKey(authorization.manufacturer, authorization.nonce);
 
-  const nonceAccepted = usedNonces.some(
-    (record) =>
-      record.manufacturer.toLowerCase() ===
-        authorization.manufacturer.toLowerCase() &&
-      record.nonce === authorization.nonce.toString() &&
-      record.serialNumber === authorization.serialNumber
-  );
+      const acceptedNonce = store.nonces.find(
+        (record) =>
+          nonceKey(record.manufacturer, record.nonce) === key &&
+          record.serialNumber === authorization.serialNumber
+      );
 
-  if (!nonceAccepted) {
-    throw new Error(
-      "Authorization has not been accepted by the local verifier"
-    );
-  }
+      if (!acceptedNonce) {
+        throw new Error(
+          "Authorization has not been accepted by the local verifier"
+        );
+      }
 
-  console.log("Previously verified nonce: FOUND");
+      console.log("Previously verified nonce: FOUND");
 
-  // =====================================
-  // 4. LOAD EXISTING EVENT QUEUE
-  // =====================================
+      // Expiry is judged at acceptance time, when the verifier checked it.
+      // A receipt for an authorization accepted in time must still be
+      // recordable later, otherwise it would be lost: the nonce is
+      // already used and cannot be verified again.
+      const acceptedAtSeconds = BigInt(
+        Math.floor(Date.parse(acceptedNonce.acceptedAt) / 1000)
+      );
 
-  console.log("\n3. CHECKING EVENT QUEUE");
+      if (authorization.expiresAt < acceptedAtSeconds) {
+        throw new Error("Authorization expired");
+      }
 
-  const queueDirectory = join(
-    process.cwd(),
-    "data"
-  );
+      console.log("Authorization expiry (at acceptance): VALID");
 
-  const queuePath = join(
-    queueDirectory,
-    "pending-events.json"
-  );
+      console.log("\n3. CHECKING EVENT QUEUE");
 
-  await mkdir(queueDirectory, { recursive: true });
+      const receiptInput = {
+        gtin: authorization.gtin,
+        serialNumber: authorization.serialNumber,
+        batchNumber: authorization.batchNumber,
+        manufacturer: authorization.manufacturer,
+        distributor: authorization.distributor,
+        nonce: authorization.nonce,
+        chainId: domain.chainId,
+        contractAddress: domain.verifyingContract,
+        receiptTimestamp: acceptedNonce.acceptedAt,
+      };
 
-  let events: PendingEvent[] = [];
+      const candidate = buildReceiptEvent(receiptInput);
+      const events = store.events;
 
-  try {
-    events = JSON.parse(
-      await readFile(queuePath, "utf8")
-    );
+      // One receipt event per manufacturer + nonce.
+      const existingEvent = events.find(
+        (event) => event.eventId.toLowerCase() === candidate.eventId.toLowerCase()
+      );
 
-    if (!Array.isArray(events)) {
-      throw new Error("Invalid event queue format");
+      if (existingEvent) {
+        if (!isSameReceipt(existingEvent, receiptInput)) {
+          throw new Error(
+            `Receipt event ${existingEvent.eventId} already exists with ` +
+              `different details (status: ${existingEvent.status}). Nothing was changed.`
+          );
+        }
+
+        return { event: existingEvent, created: false };
+      }
+
+      // =====================================
+      // 4. RECORD OFFLINE RECEIPT
+      // =====================================
+
+      console.log("\n4. RECORDING OFFLINE RECEIPT");
+
+      await store.commit({ events: [...events, candidate] });
+
+      return { event: candidate, created: true };
     }
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      error.code === "ENOENT"
-    ) {
-      events = [];
-    } else {
-      throw error;
-    }
-  }
-
-  // One receipt event per manufacturer + nonce.
-  const eventKey = keccak256(
-    toBytes(
-      `${authorization.manufacturer.toLowerCase()}:${authorization.nonce}:RECEIVED`
-    )
   );
 
-  const existingEvent = events.find(
-    (event) => event.eventId === eventKey
+  // =====================================
+  // 5. DISPLAY RESULT
+  // =====================================
+
+  console.log(
+    created
+      ? "Receipt recorded."
+      : "Receipt was already queued; nothing was changed."
   );
-
-  if (existingEvent) {
-    throw new Error(
-      `Receipt event already exists with status: ${existingEvent.status}`
-    );
-  }
-
-  // =====================================
-  // 5. RECORD OFFLINE RECEIPT
-  // =====================================
-
-  console.log("\n4. RECORDING OFFLINE RECEIPT");
-
-  const receiptTimestamp = new Date().toISOString();
-
-  const newEvent: PendingEvent = {
-    eventId: eventKey,
-    eventType: "MEDICINE_RECEIVED",
-
-    gtin: authorization.gtin,
-    serialNumber: authorization.serialNumber,
-    batchNumber: authorization.batchNumber,
-
-    manufacturer: authorization.manufacturer,
-    distributor: authorization.distributor,
-
-    nonce: authorization.nonce.toString(),
-
-    receiptTimestamp,
-
-    chainId: domain.chainId,
-    contractAddress: domain.verifyingContract,
-
-    status: "PENDING_SYNC",
-
-    createdAt: new Date().toISOString(),
-  };
-
-  events.push(newEvent);
-
-  // Write to temporary file before replacing queue file.
-  const temporaryPath = `${queuePath}.tmp`;
-
-  await writeFile(
-    temporaryPath,
-    JSON.stringify(events, null, 2),
-    "utf8"
-  );
-
-  await rename(temporaryPath, queuePath);
-
-  // =====================================
-  // 6. DISPLAY RESULT
-  // =====================================
-
   console.log("Event ID:", newEvent.eventId);
   console.log("Medicine:", newEvent.serialNumber);
   console.log("Event:", newEvent.eventType);

@@ -87,14 +87,17 @@ Windows machines).
    npx hardhat run scripts/create-authorization-packet.ts --network localhost
    ```
 
-6. Offline verification. This stores the nonce in `data/used-nonces.json`; a
-   second run is rejected as a replay:
+6. Offline verification. In one atomic step this stores the nonce in
+   `data/used-nonces.json` and queues the `PENDING_SYNC` receipt in
+   `data/pending-events.json`; a second run is rejected as a replay:
 
    ```bash
    npx hardhat run scripts/verify-offline-packet.ts
    ```
 
-7. Record the offline receipt (`data/pending-events.json`, `PENDING_SYNC`):
+7. Confirm the receipt is queued. This changes nothing if it already is, and
+   recovers the receipt for a nonce accepted without one (data from an earlier
+   version):
 
    ```bash
    npx hardhat run scripts/record-offline-receipt.ts
@@ -119,8 +122,15 @@ Windows machines).
     ```
 
 `packets/`, `data/` and `ignition/deployments/` are local runtime files and
-are git-ignored. Stopping the node discards all chain state; start again
-from step 1.
+are git-ignored.
+
+The offline scripts lock `data/` while they run (`data/offline-store.lock`)
+and write through a journal (`data/offline-store.journal.json`), so an
+interrupted run is completed by the next one. A malformed data file stops
+every offline script with an error naming the file; it is never overwritten.
+A lock left by a script that crashed is taken over automatically.
+
+Stopping the node discards all chain state; start again from step 1.
 
 `test-lifecycle.ts` is a standalone demo. It authorizes the roles itself and
 therefore fails with `Already authorized` after `setup-roles.ts`; run it on
