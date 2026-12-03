@@ -14,6 +14,11 @@ import {
 
 import { join } from "node:path";
 
+import {
+  assertTrustedDomain,
+  TRANSFER_AUTHORIZATION_TYPES,
+} from "./lib/trusted-domain.js";
+
 interface UsedNonce {
   manufacturer: string;
   nonce: string;
@@ -50,12 +55,10 @@ async function main() {
   // 2. EXTRACT SIGNED INFORMATION
   // =====================================
 
-  const domain = {
-    name: packet.domain.name,
-    version: packet.domain.version,
-    chainId: Number(packet.domain.chainId),
-    verifyingContract: packet.domain.verifyingContract as Address,
-  };
+  // The packet's domain must match the trusted deployment. The trusted
+  // domain (not the packet's) is used for signature recovery below.
+  // This runs before anything is written to the nonce database.
+  const domain = assertTrustedDomain(packet.domain);
 
   const authorization = {
     gtin: String(packet.authorization.gtin),
@@ -128,21 +131,9 @@ async function main() {
 
   console.log("\n4. VERIFYING DIGITAL SIGNATURE");
 
-  const types = {
-    TransferAuthorization: [
-      { name: "gtin", type: "string" },
-      { name: "serialNumber", type: "string" },
-      { name: "batchNumber", type: "string" },
-      { name: "manufacturer", type: "address" },
-      { name: "distributor", type: "address" },
-      { name: "nonce", type: "uint256" },
-      { name: "expiresAt", type: "uint256" },
-    ],
-  } as const;
-
   const recoveredAddress = await recoverTypedDataAddress({
     domain,
-    types,
+    types: TRANSFER_AUTHORIZATION_TYPES,
     primaryType: "TransferAuthorization",
     message: authorization,
     signature,

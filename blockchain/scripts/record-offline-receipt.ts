@@ -17,6 +17,11 @@ import {
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
+import {
+  assertTrustedDomain,
+  TRANSFER_AUTHORIZATION_TYPES,
+} from "./lib/trusted-domain.js";
+
 interface UsedNonce {
   manufacturer: string;
   nonce: string;
@@ -64,12 +69,10 @@ async function main() {
     throw new Error("Invalid authorization packet");
   }
 
-  const domain = {
-    name: packet.domain.name,
-    version: packet.domain.version,
-    chainId: Number(packet.domain.chainId),
-    verifyingContract: packet.domain.verifyingContract as Address,
-  };
+  // The packet's domain must match the trusted deployment. The trusted
+  // domain is used for signature recovery and is the source of the
+  // chainId and contractAddress written to the pending event.
+  const domain = assertTrustedDomain(packet.domain);
 
   const authorization = {
     gtin: String(packet.authorization.gtin),
@@ -121,21 +124,9 @@ async function main() {
     throw new Error("Authorization expired");
   }
 
-  const types = {
-    TransferAuthorization: [
-      { name: "gtin", type: "string" },
-      { name: "serialNumber", type: "string" },
-      { name: "batchNumber", type: "string" },
-      { name: "manufacturer", type: "address" },
-      { name: "distributor", type: "address" },
-      { name: "nonce", type: "uint256" },
-      { name: "expiresAt", type: "uint256" },
-    ],
-  } as const;
-
   const recoveredAddress = await recoverTypedDataAddress({
     domain,
-    types,
+    types: TRANSFER_AUTHORIZATION_TYPES,
     primaryType: "TransferAuthorization",
     message: authorization,
     signature,
