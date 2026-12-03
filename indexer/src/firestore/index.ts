@@ -389,6 +389,35 @@ export function areImmutableEventPayloadsEqual(
 }
 
 /**
+ * gRPC status codes Firestore documents as retryable: DEADLINE_EXCEEDED (4),
+ * RESOURCE_EXHAUSTED (8), ABORTED (10) and UNAVAILABLE (14).
+ */
+const TRANSIENT_FIRESTORE_CODES = new Set<unknown>([
+  4, '4', 'DEADLINE_EXCEEDED', 'deadline-exceeded',
+  8, '8', 'RESOURCE_EXHAUSTED', 'resource-exhausted',
+  10, '10', 'ABORTED', 'aborted',
+  14, '14', 'UNAVAILABLE', 'unavailable'
+]);
+
+/**
+ * Checks whether an error (or any error in its cause chain) is a transient
+ * Firestore failure. Such failures leave no partial state behind: event
+ * writes and materialization are idempotent and the checkpoint only
+ * advances after a whole chunk, so the chunk can simply be retried.
+ */
+export function isTransientFirestoreError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 8 && current && typeof current === 'object'; depth++) {
+    const e = current as { code?: unknown; cause?: unknown };
+    if (TRANSIENT_FIRESTORE_CODES.has(e.code)) {
+      return true;
+    }
+    current = e.cause;
+  }
+  return false;
+}
+
+/**
  * Checks whether an error represents a document collision or ALREADY_EXISTS condition.
  */
 export function isAlreadyExistsError(err: unknown): boolean {

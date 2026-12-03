@@ -13,6 +13,7 @@ export * from './types.js';
 export * from './rpcScanner.js';
 export * from './checkpointLease.js';
 export * from './orchestrator.js';
+export * from './resume.js';
 
 export function createEventIndexer(): IndexerState;
 export function createEventIndexer(deps: IngestionOrchestratorDeps): EventIndexerOrchestrator;

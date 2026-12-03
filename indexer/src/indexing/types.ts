@@ -151,6 +151,11 @@ export interface IngestionOrchestratorDeps {
   nowMs?: () => number;
   sleepFn?: (ms: number) => Promise<void>;
   hooks?: OrchestratorLifecycleHooks;
+  /**
+   * Optional idempotent projection into derived read models (for example
+   * medicine_lookup), run after each event is materialized.
+   */
+  projectReadModel?: (event: DecodedEvent) => Promise<void>;
 }
 
 export interface EventIndexerOrchestrator extends IndexerState {
