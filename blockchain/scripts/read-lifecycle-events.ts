@@ -1,5 +1,6 @@
 
 import { connectMediTrace } from "./lib/connect.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   // Validates chain ID, contract code and EIP-712 domain before continuing.
@@ -108,6 +109,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nHistory retrieval failed:", error);
+  console.error("\nHistory retrieval failed:", formatError(error));
   process.exitCode = 1;
 });

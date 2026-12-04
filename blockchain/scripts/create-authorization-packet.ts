@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { connectMediTrace } from "./lib/connect.js";
 import { TRANSFER_AUTHORIZATION_TYPES } from "./lib/trusted-domain.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE AUTHORIZATION PACKET GENERATOR =====");
@@ -124,6 +125,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nPacket generation failed:", error);
+  console.error("\nPacket generation failed:", formatError(error));
   process.exitCode = 1;
 });

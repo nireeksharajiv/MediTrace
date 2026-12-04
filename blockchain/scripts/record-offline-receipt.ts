@@ -23,6 +23,7 @@ import {
   withOfflineStore,
   type PendingEvent,
 } from "./lib/offline-store.js";
+import { sanitizedMessage } from "./lib/sanitize-error.js";
 
 /**
  * Ensures the receipt for an authorization accepted by
@@ -228,7 +229,7 @@ async function main() {
   console.log("Event ID:", newEvent.eventId);
   console.log("Medicine:", newEvent.serialNumber);
   console.log("Event:", newEvent.eventType);
-  console.log("Receipt time:", newEvent.receiptTimestamp);
+  console.log("Receipt time (recorded locally):", newEvent.receiptTimestamp);
   console.log("Status:", newEvent.status);
 
   console.log("\n===== OFFLINE RECEIPT RESULTS =====");
@@ -252,6 +253,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nOffline receipt failed:", error.message);
+  console.error("\nOffline receipt failed:", sanitizedMessage(error));
   process.exitCode = 1;
 });

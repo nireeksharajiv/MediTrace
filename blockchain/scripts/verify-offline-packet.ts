@@ -23,6 +23,7 @@ import {
   withOfflineStore,
   type UsedNonce,
 } from "./lib/offline-store.js";
+import { sanitizedMessage } from "./lib/sanitize-error.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE PERSISTENT OFFLINE VERIFICATION =====");
@@ -110,7 +111,10 @@ async function main() {
   // 4. VERIFY EXPIRY
   // =====================================
 
-  console.log("\n3. CHECKING EXPIRY");
+  // This is the expiry of the transfer authorization, not of the
+  // medicine: TransferAuthorization does not bind the medicine's expiry
+  // date (see OFFLINE_SYNC.md, "Design limitations").
+  console.log("\n3. CHECKING AUTHORIZATION EXPIRY");
 
   const currentTime = BigInt(
     Math.floor(Date.now() / 1000)
@@ -120,7 +124,7 @@ async function main() {
     throw new Error("Authorization expired");
   }
 
-  console.log("Expiry: VALID");
+  console.log("Authorization expiry: VALID (does not check the medicine's expiry date)");
 
   // =====================================
   // 5. VERIFY EIP-712 SIGNATURE
@@ -235,7 +239,7 @@ async function main() {
   console.log("Packet format: SUCCESS");
   console.log("Manufacturer verification: SUCCESS");
   console.log("Distributor verification: SUCCESS");
-  console.log("Expiry validation: SUCCESS");
+  console.log("Authorization expiry validation: SUCCESS");
   console.log("Digital signature: SUCCESS");
   console.log("Persistent nonce check: SUCCESS");
   console.log("Nonce storage: SUCCESS");
@@ -247,6 +251,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nOffline verification failed:", error.message);
+  console.error("\nOffline verification failed:", sanitizedMessage(error));
   process.exitCode = 1;
 });

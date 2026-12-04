@@ -3,6 +3,7 @@ import { recoverTypedDataAddress } from "viem";
 
 import { connectMediTrace } from "./lib/connect.js";
 import { TRANSFER_AUTHORIZATION_TYPES } from "./lib/trusted-domain.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   // Validates chain ID, contract code and EIP-712 domain before continuing.
@@ -128,6 +129,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nAuthorization test failed:", error);
+  console.error("\nAuthorization test failed:", formatError(error));
   process.exitCode = 1;
 });

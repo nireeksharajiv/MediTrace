@@ -3,6 +3,7 @@ import { network } from "hardhat";
 
 import { loadProfile } from "./lib/config.js";
 import { deployAtConfiguredAddress } from "./lib/local-deployment.js";
+import { sanitizedMessage } from "./lib/sanitize-error.js";
 
 /**
  * Deploys MediTrace at the configured localhost address on a fresh local
@@ -33,6 +34,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nLocal deployment failed:", error instanceof Error ? error.message : error);
+  console.error("\nLocal deployment failed:", sanitizedMessage(error));
   process.exitCode = 1;
 });

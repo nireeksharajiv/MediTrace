@@ -3,6 +3,7 @@ import { recoverTypedDataAddress } from "viem";
 
 import { connectMediTrace } from "./lib/connect.js";
 import { TRANSFER_AUTHORIZATION_TYPES } from "./lib/trusted-domain.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE OFFLINE AUTHORIZATION TEST =====");
@@ -175,6 +176,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nOffline authorization test failed:", error);
+  console.error("\nOffline authorization test failed:", formatError(error));
   process.exitCode = 1;
 });

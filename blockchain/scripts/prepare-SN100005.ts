@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { connectMediTrace } from "./lib/connect.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE SN100005 PREPARATION =====");
@@ -246,6 +247,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nPreparation failed:", error);
+  console.error("\nPreparation failed:", formatError(error));
   process.exitCode = 1;
 });

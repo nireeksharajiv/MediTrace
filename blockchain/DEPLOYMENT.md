@@ -151,6 +151,13 @@ npx tsx --env-file=.env src/index.ts
 At startup the indexer checks the chain ID, that contract code exists, and
 that the MediTrace event signatures are present at `CONTRACT_ADDRESS`.
 
+## Offline synchronization
+
+Retry limits, failure states, transaction recovery, receipt verification,
+error sanitization and the design limitations of the offline workflow
+(authorization vs. medicine expiry, local vs. on-chain receipt time) are
+described in [`OFFLINE_SYNC.md`](OFFLINE_SYNC.md).
+
 ## Tests
 
 ```bash

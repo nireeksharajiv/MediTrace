@@ -39,11 +39,23 @@ export interface UsedNonce {
   acceptedAt: string;
 }
 
+/**
+ * Persisted event status. See OFFLINE_SYNC.md for how these map to the
+ * synchronization states (pending, retryable failure, permanent failure,
+ * confirmed).
+ *   PENDING_SYNC  waiting for synchronization (lastErrorKind set after a
+ *                 retryable failure)
+ *   SYNCING       a receipt transaction may be in flight (has a submission)
+ *   CONFIRMED     the receipt is verified on-chain
+ *   REJECTED      permanent failure: the receipt can never be applied
+ *   FAILED        the retry limit was reached; kept until it is requeued
+ */
 export type PendingEventStatus =
   | "PENDING_SYNC"
   | "SYNCING"
   | "CONFIRMED"
-  | "REJECTED";
+  | "REJECTED"
+  | "FAILED";
 
 export interface PendingEvent {
   eventId: string;
@@ -54,6 +66,11 @@ export interface PendingEvent {
   manufacturer: string;
   distributor: string;
   nonce: string;
+  /**
+   * When this device recorded the receipt (the authorization's acceptance
+   * time). It is not the on-chain receivedAt, which is the block time of
+   * the receipt transaction made at synchronization. See OFFLINE_SYNC.md.
+   */
   receiptTimestamp: string;
   chainId: number;
   contractAddress: string;
@@ -78,6 +95,7 @@ const STATUSES: readonly string[] = [
   "SYNCING",
   "CONFIRMED",
   "REJECTED",
+  "FAILED",
 ];
 
 export class OfflineStoreError extends Error {
@@ -297,6 +315,13 @@ export function parsePendingEvents(path: string, content: string): PendingEvent[
       createdAt: checkTimestamp(path, `${at}.createdAt`, entry.createdAt),
     };
 
+    if (
+      entry.retries !== undefined &&
+      (typeof entry.retries !== "number" || !Number.isSafeInteger(entry.retries) || entry.retries < 0)
+    ) {
+      fail(path, `${at}.retries must be a non-negative integer`);
+    }
+
     // The submission record decides whether a transaction may be sent
     // again, so it must be well formed when present.
     if (entry.submission !== undefined) {
@@ -317,6 +342,19 @@ export function parsePendingEvents(path: string, content: string): PendingEvent[
         (typeof submission.hash !== "string" || !/^0x[0-9a-f]{64}$/i.test(submission.hash))
       ) {
         fail(path, `${at}.submission.hash must be a 32-byte hex string`);
+      }
+      if (
+        submission.missingSince !== undefined &&
+        (typeof submission.missingSince !== "string" || Number.isNaN(Date.parse(submission.missingSince)))
+      ) {
+        fail(path, `${at}.submission.missingSince must be a timestamp`);
+      }
+      if (
+        submission.replacedHashes !== undefined &&
+        (!Array.isArray(submission.replacedHashes) ||
+          !submission.replacedHashes.every((hash) => typeof hash === "string" && /^0x[0-9a-f]{64}$/i.test(hash)))
+      ) {
+        fail(path, `${at}.submission.replacedHashes must be 32-byte hex strings`);
       }
       if (event.status !== "SYNCING") {
         fail(path, `${at} has a submission but status ${event.status} (expected SYNCING)`);
