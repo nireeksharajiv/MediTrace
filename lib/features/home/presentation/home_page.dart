@@ -54,7 +54,7 @@ class _HomePageState extends State<HomePage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Unable to decode GS1 Data Matrix.'),
+          content: Text('Unable to load medicine information. Please try again.'),
         ),
       );
     }
