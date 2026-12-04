@@ -1,297 +1,166 @@
 
-import { network } from "hardhat";
-import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const QUEUE_FILE = path.join(DATA_DIR, "pending-events.json");
+import { createPublicClient, http } from "viem";
 
-const CONTRACT_ADDRESS =
-  "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
+import { connectMediTrace } from "./lib/connect.js";
+import {
+  defaultDataDirectory,
+  EVENTS_FILE,
+  withOfflineStore,
+} from "./lib/offline-store.js";
+import {
+  DEFAULT_MAX_RETRIES,
+  getMediTraceAbi,
+  syncPendingEvents,
+  type ObserverClient,
+} from "./lib/sync-engine.js";
+import { formatError } from "./lib/sanitize-error.js";
 
-const CONTRACT_NAME = "contracts/MediTrace.sol:MediTrace";
+const DATA_DIR = defaultDataDirectory();
+const QUEUE_FILE = path.join(DATA_DIR, EVENTS_FILE);
 
-type PendingEvent = {
-  eventId: string;
-  eventType: string;
-  gtin: string;
-  serialNumber: string;
-  batchNumber: string;
-  manufacturer: string;
-  distributor: string;
-  nonce: string | number;
-  receiptTimestamp: number;
-  chainId: number;
-  contractAddress: string;
-  status: string;
-  createdAt: string;
-  transactionHash?: string;
-  blockNumber?: number;
-  confirmedAt?: string;
-  lastError?: string;
-};
-
-function loadEvents(): PendingEvent[] {
-  if (!fs.existsSync(QUEUE_FILE)) {
-    throw new Error(
-      "Pending events file not found. Run record-offline-receipt.ts first."
-    );
+/**
+ * Run options. hardhat run passes no script arguments, so they are
+ * environment variables:
+ *   MEDITRACE_SYNC_MAX_RETRIES   retryable failures per event before it is
+ *                                set to FAILED (default 20)
+ *   MEDITRACE_SYNC_RETRY_FAILED  "1" puts FAILED events back in the queue
+ *   MEDITRACE_SYNC_OBSERVER_RPC_URLS
+ *                                comma-separated RPC URLs of other nodes of
+ *                                the same chain. All must answer before their
+ *                                common silence allows a same-nonce
+ *                                replacement. They may contain API keys, so
+ *                                they are never printed.
+ */
+function maxRetriesSetting(): number {
+  const raw = process.env.MEDITRACE_SYNC_MAX_RETRIES;
+  if (raw === undefined || raw === "") {
+    return DEFAULT_MAX_RETRIES;
   }
-
-  const content = fs.readFileSync(QUEUE_FILE, "utf8");
-  return JSON.parse(content) as PendingEvent[];
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error("MEDITRACE_SYNC_MAX_RETRIES must be a positive integer.");
+  }
+  return value;
 }
 
-function saveEvents(events: PendingEvent[]) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const RETRY_FAILED = process.env.MEDITRACE_SYNC_RETRY_FAILED === "1";
 
-  const tempFile = `${QUEUE_FILE}.tmp`;
+/** Observer nodes, each checked to serve the configured chain. */
+async function observerClients(chainId: number): Promise<ObserverClient[]> {
+  const urls = (process.env.MEDITRACE_SYNC_OBSERVER_RPC_URLS ?? "")
+    .split(",")
+    .map((url) => url.trim())
+    .filter((url) => url !== "");
 
-  fs.writeFileSync(
-    tempFile,
-    JSON.stringify(events, null, 2),
-    "utf8"
-  );
-
-  fs.renameSync(tempFile, QUEUE_FILE);
+  const observers: ObserverClient[] = [];
+  for (const [index, url] of urls.entries()) {
+    const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 10_000 }) });
+    const actual = await client.getChainId();
+    if (actual !== chainId) {
+      throw new Error(`Observer RPC ${index + 1} serves chain ${actual}, not ${chainId}.`);
+    }
+    observers.push(client);
+  }
+  return observers;
 }
 
 async function main() {
   console.log("\n===== MEDiTRACE OFFLINE EVENT SYNCHRONIZATION =====");
 
-  // Connect to the local Hardhat network
-  const { viem } = await network.connect();
+  const maxRetries = maxRetriesSetting();
 
-  const wallets = await viem.getWalletClients();
-  const distributor = wallets[2];
+  // Connect to the local Hardhat network. Validates chain ID, contract
+  // code and EIP-712 domain before any event is processed.
+  const {
+    viem,
+    publicClient,
+    profile,
+    contractAddress: CONTRACT_ADDRESS,
+    wallet,
+  } = await connectMediTrace();
 
-  if (!distributor) {
-    throw new Error("Distributor wallet is not available.");
-  }
-
-  const publicClient = await viem.getPublicClient();
+  const distributor = wallet("distributor");
 
   console.log("Distributor:", distributor.account.address);
   console.log("Contract:", CONTRACT_ADDRESS);
 
-  // Load pending events
-  const events = loadEvents();
-
-  const pendingEvents = events.filter(
-    (event) =>
-      event.status === "PENDING_SYNC" ||
-      event.status === "SYNCING"
-  );
-
-  if (pendingEvents.length === 0) {
-    console.log("\nNo pending events available for synchronization.");
-    return;
+  const abi = await getMediTraceAbi(viem, CONTRACT_ADDRESS);
+  const observers = await observerClients(profile.chainId);
+  if (observers.length > 0) {
+    console.log("Observer RPC nodes:", observers.length);
   }
 
-  console.log("\nPending events found:", pendingEvents.length);
-
-  // Process each pending event
-  for (const event of pendingEvents) {
-    console.log("\n----------------------------------------");
-    console.log("Medicine Serial:", event.serialNumber);
-    console.log("Event ID:", event.eventId);
-
-    try {
-      // Validate blockchain network and contract
-      const chainId = await publicClient.getChainId();
-
-      if (Number(event.chainId) !== chainId) {
-        throw new Error("Network chain ID mismatch.");
-      }
-
-      if (
-        event.contractAddress.toLowerCase() !==
-        CONTRACT_ADDRESS.toLowerCase()
-      ) {
-        throw new Error("Contract address mismatch.");
-      }
-
-      // Validate distributor
-      if (
-        event.distributor.toLowerCase() !==
-        distributor.account.address.toLowerCase()
-      ) {
-        throw new Error("Distributor address mismatch.");
-      }
-
-      // Connect to MediTrace contract
-      const contract = await viem.getContractAt(
-        CONTRACT_NAME,
-        event.contractAddress as `0x${string}`,
-        {
-          client: { wallet: distributor },
-        }
+  // The queue stays locked for the whole run, so a receipt recorded
+  // meanwhile cannot be overwritten by this script's saves. Any
+  // interrupted earlier commit is completed first.
+  await withOfflineStore(DATA_DIR, async (store) => {
+    if (!store.exists.events) {
+      throw new Error(
+        "Pending events file not found. Run verify-offline-packet.ts first."
       );
-
-      console.log("Checking on-chain medicine status...");
-
-      // Read medicine details from blockchain
-      const medicine = await contract.read.getMedicine([
-        event.gtin,
-        event.serialNumber,
-      ]);
-
-      const currentStatus = Number(medicine.status);
-
-      console.log("Current blockchain status:", currentStatus);
-
-      // Status 3 = Received
-      // The event may already have been confirmed on-chain.
-      if (currentStatus === 3) {
-        if (
-          medicine.dispatchedTo.toLowerCase() !==
-          distributor.account.address.toLowerCase()
-        ) {
-          event.status = "REJECTED";
-          event.lastError =
-            "Medicine was received by a different distributor.";
-
-          saveEvents(events);
-          console.log("REJECTED: Different receiving distributor.");
-          continue;
-        }
-
-        event.status = "CONFIRMED";
-        event.confirmedAt = new Date().toISOString();
-        delete event.lastError;
-
-        saveEvents(events);
-
-        console.log("Already received on-chain.");
-        console.log("Event marked as CONFIRMED.");
-        continue;
-      }
-
-      // Status 2 = Dispatched
-      if (currentStatus !== 2) {
-        event.status = "REJECTED";
-        event.lastError =
-          `Invalid medicine status. Expected Dispatched (2), got ${currentStatus}.`;
-
-        saveEvents(events);
-
-        console.log("REJECTED:", event.lastError);
-        continue;
-      }
-
-      // Ensure medicine was dispatched to this distributor
-      if (
-        medicine.dispatchedTo.toLowerCase() !==
-        distributor.account.address.toLowerCase()
-      ) {
-        event.status = "REJECTED";
-        event.lastError =
-          "Medicine was not dispatched to this distributor.";
-
-        saveEvents(events);
-
-        console.log("REJECTED:", event.lastError);
-        continue;
-      }
-
-      // Submit the receipt transaction
-      console.log("Submitting receipt to blockchain...");
-
-      event.status = "SYNCING";
-      saveEvents(events);
-
-      const transactionHash =
-        await contract.write.receiveMedicine([
-          event.gtin,
-          event.serialNumber,
-        ]);
-
-      console.log("Transaction submitted:", transactionHash);
-
-      // Wait for blockchain confirmation
-      const receipt = await publicClient.waitForTransactionReceipt({
-        hash: transactionHash,
-      });
-
-      if (receipt.status !== "success") {
-        throw new Error("Blockchain transaction failed.");
-      }
-
-      // Verify the final state
-      const updatedMedicine = await contract.read.getMedicine([
-        event.gtin,
-        event.serialNumber,
-      ]);
-
-      if (Number(updatedMedicine.status) !== 3) {
-        throw new Error(
-          "Transaction completed, but medicine status is not Received."
-        );
-      }
-
-      if (
-        updatedMedicine.dispatchedTo.toLowerCase() !==
-        distributor.account.address.toLowerCase()
-      ) {
-        throw new Error(
-          "Final distributor verification failed."
-        );
-      }
-
-      // Update local event after successful confirmation
-      event.status = "CONFIRMED";
-      event.transactionHash = transactionHash;
-      event.blockNumber = Number(receipt.blockNumber);
-      event.confirmedAt = new Date().toISOString();
-
-      delete event.lastError;
-
-      saveEvents(events);
-
-      console.log("SUCCESS: Event synchronized!");
-      console.log("Transaction:", transactionHash);
-      console.log("Block Number:", receipt.blockNumber);
-      console.log("Final Status: RECEIVED");
-    } catch (error) {
-      event.status = "PENDING_SYNC";
-
-      event.lastError =
-        error instanceof Error
-          ? error.message
-          : String(error);
-
-      saveEvents(events);
-
-      console.error("Synchronization failed:", event.lastError);
-      console.log("Event retained for retry.");
     }
-  }
 
-  // Final summary
-  console.log("\n===== SYNCHRONIZATION SUMMARY =====");
+    if (store.recovered) {
+      console.log("Completed an interrupted earlier commit.");
+    }
 
-  const confirmed = events.filter(
-    (event) => event.status === "CONFIRMED"
-  ).length;
+    const queued = store.events.filter(
+      (event) =>
+        event.status === "PENDING_SYNC" ||
+        event.status === "SYNCING" ||
+        (RETRY_FAILED && event.status === "FAILED")
+    ).length;
 
-  const pending = events.filter(
-    (event) => event.status === "PENDING_SYNC" ||
-      event.status === "SYNCING"
-  ).length;
+    if (queued === 0) {
+      console.log("\nNo pending events available for synchronization.");
+      return;
+    }
 
-  const rejected = events.filter(
-    (event) => event.status === "REJECTED"
-  ).length;
+    console.log("\nPending events found:", queued);
 
-  console.log("Confirmed:", confirmed);
-  console.log("Pending:", pending);
-  console.log("Rejected:", rejected);
+    // Every status change, and every transaction nonce and hash, is saved
+    // atomically before the next step (see lib/sync-engine.ts).
+    const summary = await syncPendingEvents(
+      store,
+      {
+        publicClient,
+        distributor,
+        profile,
+        abi,
+        observers,
+      },
+      { maxRetries, retryFailed: RETRY_FAILED }
+    );
 
-  console.log("\nQueue file:", QUEUE_FILE);
-  console.log("====================================");
+    console.log("\n===== SYNCHRONIZATION SUMMARY =====");
+    console.log("Confirmed:", summary.confirmed);
+    console.log("Pending:", summary.pending);
+    console.log("Rejected:", summary.rejected);
+    console.log("Failed (retry limit reached):", summary.failed);
+    if (summary.requeued > 0) {
+      console.log("Requeued:", summary.requeued);
+    }
+
+    if (summary.pending > 0) {
+      console.log(
+        "Pending events are kept with their last error; run this script again to retry."
+      );
+    }
+
+    if (summary.failed > 0) {
+      console.log(
+        "FAILED events reached the retry limit. Check lastError in the queue file, then run again with MEDITRACE_SYNC_RETRY_FAILED=1 to requeue them."
+      );
+    }
+
+    console.log("\nQueue file:", QUEUE_FILE);
+    console.log("====================================");
+  });
 }
 
 main().catch((error) => {
-  console.error("\nSynchronization script failed:", error);
+  console.error("\nSynchronization script failed:", formatError(error));
   process.exitCode = 1;
 });

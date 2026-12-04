@@ -9,6 +9,7 @@ class ScannedMedicinePayload {
     required this.rawBarcode,
     this.barcodeFormat = 'DataMatrix',
     this.manufacturingDate,
+    this.batchNumber = 'N/A',
   });
 
   final String gtin;
@@ -17,6 +18,13 @@ class ScannedMedicinePayload {
   final String rawBarcode;
   final String barcodeFormat;
   final String? manufacturingDate;
+
+  /// GS1 AI (10) batch/lot number, or 'N/A' when not encoded.
+  final String batchNumber;
+
+  /// True when a usable serial number (AI 21) was decoded.
+  bool get hasSerialNumber =>
+      serialNumber.isNotEmpty && serialNumber != 'N/A' && serialNumber != 'Unavailable';
 
   /// Parses GS1 Data Matrix payloads.
   /// Throws FormatException('Unable to decode GS1 Data Matrix.') if decoding fails.
@@ -32,6 +40,7 @@ class ScannedMedicinePayload {
       gtin: parsedMap['gtin']!,
       expiryDate: parsedMap['expiryDate']!,
       serialNumber: parsedMap['serialNumber']!,
+      batchNumber: parsedMap['batchNumber'] ?? 'N/A',
     );
   }
 

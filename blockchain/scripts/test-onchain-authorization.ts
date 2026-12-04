@@ -1,22 +1,18 @@
 
-import { network } from "hardhat";
+import { connectMediTrace } from "./lib/connect.js";
+import { TRANSFER_AUTHORIZATION_TYPES } from "./lib/trusted-domain.js";
+import { formatError, sanitizedMessage } from "./lib/sanitize-error.js";
 
 async function main() {
-  const { viem } = await network.connect();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, publicClient, profile, contractAddress, wallet } =
+    await connectMediTrace();
 
-  // Updated MediTrace V2 deployment
-  const contractAddress =
-    "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
-
-  const publicClient = await viem.getPublicClient();
   const chainId = await publicClient.getChainId();
 
-  const [admin, manufacturer, distributor] =
-    await viem.getWalletClients();
-
-  if (!admin || !manufacturer || !distributor) {
-    throw new Error("Required wallets not available");
-  }
+  const admin = wallet("admin");
+  const manufacturer = wallet("manufacturer");
+  const distributor = wallet("distributor");
 
   const contractName = "contracts/MediTrace.sol:MediTrace";
 
@@ -91,23 +87,13 @@ async function main() {
   );
 
   const domain = {
-    name: "MediTrace",
-    version: "1",
+    name: profile.eip712.name,
+    version: profile.eip712.version,
     chainId,
-    verifyingContract: contractAddress as `0x${string}`,
+    verifyingContract: contractAddress,
   };
 
-  const types = {
-    TransferAuthorization: [
-      { name: "gtin", type: "string" },
-      { name: "serialNumber", type: "string" },
-      { name: "batchNumber", type: "string" },
-      { name: "manufacturer", type: "address" },
-      { name: "distributor", type: "address" },
-      { name: "nonce", type: "uint256" },
-      { name: "expiresAt", type: "uint256" },
-    ],
-  } as const;
+  const types = TRANSFER_AUTHORIZATION_TYPES;
 
   const authorization = {
     gtin,
@@ -235,7 +221,7 @@ async function main() {
     replayRejected = true;
 
     console.log("Duplicate authorization rejected!");
-    console.log("Reason:", String(error).slice(0, 300));
+    console.log("Reason:", sanitizedMessage(error).slice(0, 300));
   }
 
   if (!replayRejected) {
@@ -263,6 +249,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nAuthorization test failed:", error);
+  console.error("\nAuthorization test failed:", formatError(error));
   process.exitCode = 1;
 });

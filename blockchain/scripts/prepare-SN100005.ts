@@ -1,24 +1,20 @@
 
-import { network } from "hardhat";
 import fs from "node:fs";
 import path from "node:path";
+
+import { connectMediTrace } from "./lib/connect.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE SN100005 PREPARATION =====");
 
-  const { viem } = await network.connect();
-  const wallets = await viem.getWalletClients();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, publicClient, contractAddress, wallet } =
+    await connectMediTrace();
 
-  const admin = wallets[0];
-  const manufacturer = wallets[1];
-  const distributor = wallets[2];
-
-  if (!admin || !manufacturer || !distributor) {
-    throw new Error("Required Hardhat wallets are unavailable.");
-  }
-
-  const contractAddress =
-    "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
+  const admin = wallet("admin");
+  const manufacturer = wallet("manufacturer");
+  const distributor = wallet("distributor");
 
   const contractName = "contracts/MediTrace.sol:MediTrace";
 
@@ -47,8 +43,6 @@ async function main() {
   };
 
   const signature = packet.signature as `0x${string}`;
-
-  const publicClient = await viem.getPublicClient();
 
   console.log("Medicine:", authorization.serialNumber);
   console.log("GTIN:", authorization.gtin);
@@ -253,6 +247,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nPreparation failed:", error);
+  console.error("\nPreparation failed:", formatError(error));
   process.exitCode = 1;
 });

@@ -1,22 +1,16 @@
 
-import { network } from "hardhat";
 import { recoverTypedDataAddress } from "viem";
 
+import { connectMediTrace } from "./lib/connect.js";
+import { TRANSFER_AUTHORIZATION_TYPES } from "./lib/trusted-domain.js";
+import { formatError } from "./lib/sanitize-error.js";
+
 async function main() {
-  const { viem } = await network.connect();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { publicClient, profile, contractAddress, wallet } =
+    await connectMediTrace();
 
-  const publicClient = await viem.getPublicClient();
-  const wallets = await viem.getWalletClients();
-
-  const manufacturer = wallets[1];
-
-  if (!manufacturer) {
-    throw new Error("Manufacturer wallet not found");
-  }
-
-  // Deployed MediTrace contract
-  const contractAddress =
-    "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+  const manufacturer = wallet("manufacturer");
 
   const chainId = await publicClient.getChainId();
 
@@ -26,32 +20,24 @@ async function main() {
 
   // EIP-712 domain
   const domain = {
-    name: "MediTrace",
-    version: "1",
+    name: profile.eip712.name,
+    version: profile.eip712.version,
     chainId,
-    verifyingContract: contractAddress as `0x${string}`,
+    verifyingContract: contractAddress,
   };
 
   // Structured authorization fields
-  const types = {
-    TransferAuthorization: [
-      { name: "gtin", type: "string" },
-      { name: "serialNumber", type: "string" },
-      { name: "batchNumber", type: "string" },
-      { name: "manufacturer", type: "address" },
-      { name: "distributor", type: "address" },
-      { name: "nonce", type: "uint256" },
-      { name: "expiresAt", type: "uint256" },
-    ],
-  } as const;
+  const types = TRANSFER_AUTHORIZATION_TYPES;
+
+  const configuredDistributor = profile.actors.distributor;
+  const configuredManufacturer = profile.actors.manufacturers[0];
 
   const authorization = {
     gtin: "08901234560013",
     serialNumber: "SN100001",
     batchNumber: "BAT2026001",
     manufacturer: manufacturer.account.address,
-    distributor:
-      "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" as `0x${string}`,
+    distributor: configuredDistributor,
     nonce: 1n,
     expiresAt,
   };
@@ -106,10 +92,9 @@ async function main() {
   const modifiedAuthorization = {
     ...authorization,
     distributor:
-      "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" ===
-      authorization.distributor
-        ? "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as `0x${string}`
-        : "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" as `0x${string}`,
+      configuredDistributor === authorization.distributor
+        ? configuredManufacturer
+        : configuredDistributor,
   };
 
   const modifiedSigner = await recoverTypedDataAddress({
@@ -144,6 +129,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nAuthorization test failed:", error);
+  console.error("\nAuthorization test failed:", formatError(error));
   process.exitCode = 1;
 });

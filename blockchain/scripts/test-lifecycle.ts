@@ -1,20 +1,15 @@
 
-import { network } from "hardhat";
+import { connectMediTrace } from "./lib/connect.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
-  const { viem } = await network.connect();
-
-  // Updated MediTrace contract address
-  const contractAddress =
-    "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, contractAddress, wallet } = await connectMediTrace();
 
   // Get admin, manufacturer and distributor wallets
-  const [admin, manufacturer, distributor] =
-    await viem.getWalletClients();
-
-  if (!admin || !manufacturer || !distributor) {
-    throw new Error("Required wallet accounts not available");
-  }
+  const admin = wallet("admin");
+  const manufacturer = wallet("manufacturer");
+  const distributor = wallet("distributor");
 
   console.log("\n===== MEDiTRACE LIFECYCLE TEST =====");
 
@@ -126,6 +121,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nLifecycle test failed:", error);
+  console.error("\nLifecycle test failed:", formatError(error));
   process.exitCode = 1;
 });

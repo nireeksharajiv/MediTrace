@@ -1,13 +1,10 @@
 
-import { network } from "hardhat";
+import { connectMediTrace } from "./lib/connect.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
-  const { viem } = await network.connect();
-
-  const contractAddress =
-    "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
-
-  const publicClient = await viem.getPublicClient();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, publicClient, contractAddress } = await connectMediTrace();
 
   const latestBlock = await publicClient.getBlockNumber();
 
@@ -112,6 +109,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nHistory retrieval failed:", error);
+  console.error("\nHistory retrieval failed:", formatError(error));
   process.exitCode = 1;
 });

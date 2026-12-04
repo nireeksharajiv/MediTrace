@@ -7,6 +7,7 @@ import { ethers } from 'ethers';
 import {
   CheckpointVersionConflictError,
   FirestoreAuthError,
+  isTransientFirestoreError,
   LeaseFencingError
 } from '../firestore/index.js';
 import { StaleLeaseFencingError } from '../materialization/index.js';
@@ -293,6 +294,12 @@ export function createIngestionOrchestrator(
               } else {
                 alreadyMaterializedCount++;
               }
+              // Derived read models (idempotent). They run for already
+              // materialized events too, so a crash between materialization
+              // and projection is repaired when the chunk is retried.
+              if (deps.projectReadModel) {
+                await deps.projectReadModel(event);
+              }
             }
           }
 
@@ -397,6 +404,16 @@ export function createIngestionOrchestrator(
           });
           throw err;
         }
+        if (isTransientFirestoreError(err)) {
+          // Nothing partial to undo: the checkpoint has not advanced past
+          // this chunk and every write in it is idempotent. Retry later
+          // instead of halting the indexer.
+          await releaseLeaseOnFailure(firestoreService, lease, {
+            targetStatus: 'SYNCED',
+            incrementRpcErrors: false
+          });
+          throw err;
+        }
 
         await releaseLeaseOnFailure(firestoreService, lease, {
           targetStatus: 'HALTED',
@@ -435,6 +452,10 @@ export function createIngestionOrchestrator(
                 });
               } else if (isTransientRpcError(err)) {
                 logWarn('Transient RPC error during ingestion cycle; will retry after poll interval', {
+                  reason: err instanceof Error ? err.message : String(err)
+                });
+              } else if (isTransientFirestoreError(err)) {
+                logWarn('Transient Firestore error during ingestion cycle; will retry after poll interval', {
                   reason: err instanceof Error ? err.message : String(err)
                 });
               } else {

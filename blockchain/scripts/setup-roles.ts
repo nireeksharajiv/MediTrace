@@ -1,22 +1,15 @@
 
-import { network } from "hardhat";
+import { connectMediTrace } from "./lib/connect.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
-  const { viem } = await network.connect();
+  // Validates chain ID, contract code and EIP-712 domain before continuing.
+  const { viem, publicClient, contractAddress, wallet } =
+    await connectMediTrace();
 
-  const wallets = await viem.getWalletClients();
-  const publicClient = await viem.getPublicClient();
-
-  const admin = wallets[0];
-  const manufacturer = wallets[1];
-  const distributor = wallets[2];
-
-  if (!admin || !manufacturer || !distributor) {
-    throw new Error("Required Hardhat accounts are missing");
-  }
-
-  const contractAddress =
-    "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+  const admin = wallet("admin");
+  const manufacturer = wallet("manufacturer");
+  const distributor = wallet("distributor");
 
   const contract = await viem.getContractAt(
     "contracts/MediTrace.sol:MediTrace",
@@ -100,6 +93,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nRole setup failed:", error);
+  console.error("\nRole setup failed:", formatError(error));
   process.exitCode = 1;
 });

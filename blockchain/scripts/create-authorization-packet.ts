@@ -1,29 +1,23 @@
 
-import { network } from "hardhat";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { connectMediTrace } from "./lib/connect.js";
+import { TRANSFER_AUTHORIZATION_TYPES } from "./lib/trusted-domain.js";
+import { formatError } from "./lib/sanitize-error.js";
 
 async function main() {
   console.log("\n===== MEDiTRACE AUTHORIZATION PACKET GENERATOR =====");
 
-  // Connect to local Hardhat network
-  const { viem } = await network.connect();
+  // Connect to local Hardhat network. Validates chain ID, contract code
+  // and EIP-712 domain before anything is signed.
+  const { publicClient, profile, contractAddress, wallet } =
+    await connectMediTrace();
 
-  const publicClient = await viem.getPublicClient();
   const chainId = await publicClient.getChainId();
 
-  const wallets = await viem.getWalletClients();
-
-  const manufacturer = wallets[1];
-  const distributor = wallets[2];
-
-  if (!manufacturer || !distributor) {
-    throw new Error("Manufacturer or distributor wallet unavailable");
-  }
-
-  // Contract details
-  const contractAddress =
-    "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
+  const manufacturer = wallet("manufacturer");
+  const distributor = wallet("distributor");
 
   // Medicine details
   const gtin = "08901234560013";
@@ -39,24 +33,14 @@ async function main() {
 
   // EIP-712 domain
   const domain = {
-    name: "MediTrace",
-    version: "1",
+    name: profile.eip712.name,
+    version: profile.eip712.version,
     chainId,
-    verifyingContract: contractAddress as `0x${string}`,
+    verifyingContract: contractAddress,
   };
 
   // Must match the Solidity contract
-  const types = {
-    TransferAuthorization: [
-      { name: "gtin", type: "string" },
-      { name: "serialNumber", type: "string" },
-      { name: "batchNumber", type: "string" },
-      { name: "manufacturer", type: "address" },
-      { name: "distributor", type: "address" },
-      { name: "nonce", type: "uint256" },
-      { name: "expiresAt", type: "uint256" },
-    ],
-  } as const;
+  const types = TRANSFER_AUTHORIZATION_TYPES;
 
   const authorization = {
     gtin,
@@ -141,6 +125,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nPacket generation failed:", error);
+  console.error("\nPacket generation failed:", formatError(error));
   process.exitCode = 1;
 });

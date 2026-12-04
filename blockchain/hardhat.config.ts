@@ -7,8 +7,17 @@ export default defineConfig({
 
   solidity: {
     profiles: {
+      // The optimizer is required: unoptimized, MediTrace's runtime bytecode
+      // (~34.6 KB) exceeds the EIP-170 limit of 24,576 bytes. Settings match
+      // the production profile so tests exercise the deployed bytecode.
       default: {
         version: "0.8.34",
+        settings: {
+          optimizer: {
+            enabled: true,
+            runs: 200,
+          },
+        },
       },
       production: {
         version: "0.8.34",

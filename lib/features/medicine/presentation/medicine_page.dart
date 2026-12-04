@@ -7,7 +7,13 @@ import 'package:meditrace/features/medicine/domain/entities/medicine.dart';
 import 'package:meditrace/features/medicine/domain/entities/verification_state.dart';
 import 'package:meditrace/features/medicine/presentation/widgets/verification_badge.dart';
 import 'package:meditrace/features/medicine/presentation/widgets/verification_dialogs.dart';
+import 'package:meditrace/features/medicine/presentation/widgets/verification_presentation.dart';
 
+/// Catalog product information for a manually searched GTIN.
+///
+/// A GTIN alone identifies a product, not an individual pack, so this page
+/// never shows a verification result: the pack's Data Matrix must be scanned
+/// for the ledger check.
 class MedicinePage extends StatefulWidget {
   const MedicinePage({
     super.key,
@@ -17,6 +23,8 @@ class MedicinePage extends StatefulWidget {
   });
 
   final Medicine medicine;
+  /// Retained for API compatibility. A manual search has no scanned serial
+  /// number, so copied-code detection does not apply here.
   final DuplicateSerialDetectionService? duplicateSerialService;
   final ScanHistoryService? scanHistoryService;
 
@@ -25,20 +33,18 @@ class MedicinePage extends StatefulWidget {
 }
 
 class _MedicinePageState extends State<MedicinePage> {
-  late final DuplicateSerialDetectionService _duplicateSerialService;
   late final ScanHistoryService _scanHistoryService;
 
-  VerificationState _verificationState = VerificationState.verified;
+  VerificationState _verificationState = VerificationState.productInfoOnly;
 
   @override
   void initState() {
     super.initState();
-    _duplicateSerialService =
-        widget.duplicateSerialService ?? DuplicateSerialDetectionService();
     _scanHistoryService = widget.scanHistoryService ?? ScanHistoryService();
 
     final isExpired = ExpiryValidationService.isExpired(widget.medicine.expiryDate);
-    _verificationState = isExpired ? VerificationState.expired : VerificationState.verified;
+    _verificationState =
+        isExpired ? VerificationState.expired : VerificationState.productInfoOnly;
 
     debugPrint('''
 Navigation Target: MedicinePage
@@ -62,28 +68,15 @@ MedicineDetails Loaded: ${widget.medicine.medicineName} (GTIN: ${widget.medicine
         context: context,
         expiryDate: widget.medicine.expiryDate,
       );
-    } else {
-      final isSuspicious = await _duplicateSerialService.checkIsSuspicious(
-        serialNumber: widget.medicine.serialNumber,
-        currentDeviceId: deviceId,
-        currentLatitude: location['latitude'],
-        currentLongitude: location['longitude'],
-      );
-
-      if (!mounted) return;
-
-      if (isSuspicious) {
-        setState(() => _verificationState = VerificationState.suspicious);
-        VerificationDialogs.showSuspiciousDialog(context: context);
-      }
     }
 
+    // The catalog's serial number belongs to no particular pack, so it is
+    // not logged: logging it would make copied-code detection flag every
+    // user who searches the same GTIN.
     await _scanHistoryService.logScan(
-      serialNumber: widget.medicine.serialNumber,
+      serialNumber: 'N/A',
       gtin: widget.medicine.gtin,
-      verificationStatus: _verificationState == VerificationState.suspicious
-          ? 'Suspicious'
-          : (_verificationState == VerificationState.expired ? 'Expired' : 'Verified'),
+      verificationStatus: VerificationStyle.of(_verificationState).historyStatus,
       latitude: location['latitude'],
       longitude: location['longitude'],
       deviceId: deviceId,
@@ -111,6 +104,8 @@ MedicineDetails Loaded: ${widget.medicine.medicineName} (GTIN: ${widget.medicine
             widget.medicine.medicineName,
             style: Theme.of(context).textTheme.headlineSmall,
           ),
+          const SizedBox(height: 16),
+          VerificationSummaryCard(state: _verificationState),
           const SizedBox(height: 24),
           _MedicineDetail(label: 'Manufacturer', value: widget.medicine.manufacturer),
           _MedicineDetail(label: 'Batch Number', value: widget.medicine.batchNumber),
@@ -122,8 +117,8 @@ MedicineDetails Loaded: ${widget.medicine.medicineName} (GTIN: ${widget.medicine
           _MedicineDetail(label: 'GTIN', value: widget.medicine.gtin),
           _MedicineDetail(label: 'Serial Number', value: widget.medicine.serialNumber),
           _MedicineDetail(label: 'Dosage', value: widget.medicine.dosage),
-          _MedicineDetail(label: 'Status', value: widget.medicine.status),
           _MedicineDetail(label: 'Description', value: widget.medicine.description),
+          const RegistrationDisclaimer(),
         ],
       ),
     );

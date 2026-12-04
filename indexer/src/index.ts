@@ -7,6 +7,7 @@ import { loadConfig } from './config/index.js';
 import { createFirestoreService } from './firestore/index.js';
 import {
   createEventIndexer,
+  IndexerHaltedError,
   RecoveryRequiredError,
   ReorgDetectedError,
   type EventIndexerOrchestrator
@@ -17,8 +18,9 @@ import {
   RecoveryLeaseLostError,
   StaleRecoveryLeaseError
 } from './recovery/index.js';
+import { backfillMedicineLookup, createReadModelProjector } from './readModel/index.js';
 import { createRpcClient } from './rpc/index.js';
-import { logError, logInfo } from './utils/index.js';
+import { logError, logInfo, logWarn } from './utils/index.js';
 
 export async function runDaemon(): Promise<void> {
   logInfo('MediTrace Blockchain Event Indexer initializing...');
@@ -42,12 +44,14 @@ export async function runDaemon(): Promise<void> {
 
   const rawStartBlock = process.env.START_BLOCK ? parseInt(process.env.START_BLOCK, 10) : 0;
   const startBlock = Number.isSafeInteger(rawStartBlock) && rawStartBlock >= 0 ? rawStartBlock : 0;
+  const readModelScope = { chainId: config.chainId, contractAddress: config.contractAddress };
   const orchestrator: EventIndexerOrchestrator = createEventIndexer({
     config,
     rpcClient,
     firestoreService,
     materializationEngine,
-    startBlock
+    startBlock,
+    projectReadModel: createReadModelProjector(firestoreService.getFirestore(), readModelScope)
   });
   const recoveryManager = createRecoveryManager({
     config,
@@ -70,6 +74,18 @@ export async function runDaemon(): Promise<void> {
 
   await orchestrator.validateStartup();
   await recoveryManager.recoverIfNeeded();
+
+  // Index units materialized before medicine_lookup existed. Idempotent; a
+  // failure here does not block ingestion (new units are projected as they
+  // are indexed, and `npm run verify` reports any unit without a lookup).
+  try {
+    const backfill = await backfillMedicineLookup(firestoreService.getFirestore(), readModelScope);
+    logInfo('medicine_lookup backfill complete', backfill);
+  } catch (err: unknown) {
+    logWarn('medicine_lookup backfill failed; continuing', {
+      error: err instanceof Error ? err.message : String(err)
+    });
+  }
 
   while (!shuttingDown) {
     try {
@@ -96,6 +112,12 @@ export async function runDaemon(): Promise<void> {
           }
         }
         continue;
+      }
+      if (err instanceof IndexerHaltedError) {
+        logError(
+          'Indexer checkpoint is HALTED. Inspect the logged cause, then run `npm run resume` to continue from the last indexed block.',
+          err
+        );
       }
       throw err;
     }
